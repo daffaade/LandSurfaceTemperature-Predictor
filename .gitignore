@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Large datasets in Data/ (exceeds GitHub 100MB limit)
+Data/**
+!Data/**/
+!Data/**/ReadMe.txt
+!Data/**/Readme.txt
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*.docx
