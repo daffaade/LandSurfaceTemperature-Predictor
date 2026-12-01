@@ -1,23 +1,23 @@
 """
-Pipeline Data Cleaning & Preprocessing — Suhu Permukaan Siang Hari (LST) Jakarta
+Pipeline Data Cleaning & Preprocessing — Suhu Permukaan Daratan Siang Hari (LST) Jakarta
 Cakupan Wilayah : Inti DKI Jakarta & Jabodetabek (eFUA_name == 'Jakarta', eFUA_ID == 4897)
+Aturan Cleaning : Menghapus 220 sel permukaan perairan (LST kosong pada masking daratan GEE),
+                  menyisakan 5.384 sel permukaan daratan murni dengan nilai observasi satelit asli
+                  (tanpa interpolasi spasial maupun imputasi mean).
 Prediktor       : X1 = tree_pct, X2 = built_pct, X3 = Landscan_pop
-Target          : Y  = LST_day_summer (diimputasi dengan Interpolasi Spasial IDW pada sel kosong)
+Target          : Y  = LST_day_summer (100% observasi asli, 0 NaN)
 """
 
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from pyproj import Transformer
-from scipy.spatial import cKDTree
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 RAW_DIR = PROJECT_DIR / "data"
 OUT_DIR = PROJECT_DIR / "data_preprocessing"
 
 TARGET_EFUA_ID = 4897
-IDW_K_NEIGHBORS = 8
-IDW_POWER = 2.0
 CHUNK_SIZE = 200_000
 
 
@@ -44,40 +44,11 @@ def filter_jakarta_chunks(filepath: Path, usecols: list[str] | None = None) -> p
     return df
 
 
-def idw_interpolate(
-    coords_utm: np.ndarray,
-    values: np.ndarray,
-    k: int = IDW_K_NEIGHBORS,
-    power: float = IDW_POWER,
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Interpolasi spasial Inverse Distance Weighting (IDW) berbasis koordinat meter UTM.
-    Hanya mengisi nilai NaN menggunakan k tetangga terdekat yang memiliki nilai valid.
-    """
-    filled = values.astype(float).copy()
-    missing_mask = np.isnan(filled)
-    if not missing_mask.any():
-        return filled, missing_mask
-
-    obs_coords = coords_utm[~missing_mask]
-    obs_vals = filled[~missing_mask]
-    miss_coords = coords_utm[missing_mask]
-
-    tree = cKDTree(obs_coords)
-    dists, nn_idx = tree.query(miss_coords, k=k)
-    dists = np.maximum(dists, 1e-6)  # Cegah pembagian nol
-
-    weights = 1.0 / (dists ** power)
-    weights /= weights.sum(axis=1, keepdims=True)
-    filled[missing_mask] = np.sum(weights * obs_vals[nn_idx], axis=1)
-    return filled, missing_mask
-
-
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"Memulai data cleaning & preprocessing untuk Jakarta (eFUA_ID = {TARGET_EFUA_ID})...")
+    print(f"Memulai data cleaning ulang untuk Jakarta (eFUA_ID = {TARGET_EFUA_ID})...")
 
-    # 1. Ekstrak & bersihkan masing-masing tabel CSV (buang kolom '.geo' kosong agar ringan)
+    # 1. Ekstrak masing-masing tabel CSV dari folder mentah (buang kolom '.geo' kosong)
     area_cols = ["system:index", "Cntry_ISO", "Cntry_name", "eFUA_ID", "eFUA_name", "fid", "Area"]
     lc_cols = ["system:index", "Cntry_ISO", "Cntry_name", "eFUA_ID", "eFUA_name", "fid", "ESATree", "ESABuilt", "ESAGrass"]
     lst_cols = ["system:index", "Cntry_ISO", "Cntry_name", "eFUA_ID", "eFUA_name", "fid", "LST_day_summer", "LST_night_summer"]
@@ -89,52 +60,63 @@ def main() -> None:
     lst_df = filter_jakarta_chunks(RAW_DIR / "LST_km.csv", lst_cols)
     pop_df = filter_jakarta_chunks(RAW_DIR / "Pop_km.csv", pop_cols)
     evi_df = filter_jakarta_chunks(RAW_DIR / "EVI_km_global.csv", evi_cols)
+    evi_df["OID_"] = evi_df["OID_"].astype(int)
 
-    # 2. Validasi integritas kunci dan keselarasan baris
+    # 2. Crosscheck keselarasan kunci awal sebelum penghapusan sel perairan
     index_cols = ["system:index", "eFUA_ID", "fid"]
     key_cols = ["eFUA_ID", "fid"]
 
-    assert len(area_df) == len(lc_df) == len(lst_df) == len(pop_df) == len(evi_df), "Jumlah baris antartabel tidak sama!"
+    n_initial = len(lst_df)
+    assert len(area_df) == len(lc_df) == len(lst_df) == len(pop_df) == len(evi_df), "Jumlah baris awal antartabel tidak sama!"
     assert lc_df[index_cols].equals(area_df[index_cols]), "Urutan system:index LC vs Area tidak cocok!"
     assert lc_df[index_cols].equals(lst_df[index_cols]), "Urutan system:index LC vs LST tidak cocok!"
     assert lc_df[index_cols].equals(pop_df[index_cols]), "Urutan system:index LC vs Pop tidak cocok!"
     assert np.array_equal(lc_df[key_cols].to_numpy(), evi_df[key_cols].to_numpy()), "Kunci eFUA_ID/fid tidak selaras dengan EVI!"
+
+    # 3. Hapus 220 sel permukaan perairan (water surface yang ter-masking NaN pada LST_day_summer)
+    land_mask = lst_df["LST_day_summer"].notna().to_numpy()
+    n_water_removed = int((~land_mask).sum())
+
+    area_df = area_df.loc[land_mask].reset_index(drop=True)
+    lc_df = lc_df.loc[land_mask].reset_index(drop=True)
+    lst_df = lst_df.loc[land_mask].reset_index(drop=True)
+    pop_df = pop_df.loc[land_mask].reset_index(drop=True)
+    evi_df = evi_df.loc[land_mask].reset_index(drop=True)
+
+    # 4. Crosscheck menyeluruh kelima tabel setelah sel perairan dihapus (tanpa interpolasi / mean)
+    for tbl_name, tbl in [
+        ("Area_km_jakarta", area_df),
+        ("LC_km_jakarta", lc_df),
+        ("LST_km_jakarta", lst_df),
+        ("Pop_km_jakarta", pop_df),
+        ("EVI_km_global_jakarta", evi_df),
+    ]:
+        assert tbl.notna().all().all(), f"Masih ada nilai NaN pada {tbl_name}!"
+        assert len(tbl) == n_initial - n_water_removed, f"Jumlah baris {tbl_name} tidak konsisten!"
+
+    assert lc_df[index_cols].equals(area_df[index_cols]), "Kunci LC vs Area tidak selaras pasca-filter!"
+    assert lc_df[index_cols].equals(lst_df[index_cols]), "Kunci LC vs LST tidak selaras pasca-filter!"
+    assert lc_df[index_cols].equals(pop_df[index_cols]), "Kunci LC vs Pop tidak selaras pasca-filter!"
     assert not evi_df.duplicated(["Latitude", "Longitude"]).any(), "Terdapat koordinat (Latitude, Longitude) duplikat!"
     assert (area_df["Area"] > 0).all(), "Terdapat nilai Area <= 0!"
 
-    # 3. Proyeksi koordinat WGS84 (EPSG:4326) -> UTM Zone 48S (EPSG:32748, satuan meter)
+    # Simpan ke-5 tabel individual bersih (5.384 sel daratan murni) ke data_preprocessing/
+    area_df.to_csv(OUT_DIR / "Area_km_jakarta.csv", index=False)
+    lc_df.to_csv(OUT_DIR / "LC_km_jakarta.csv", index=False)
+    lst_df.to_csv(OUT_DIR / "LST_km_jakarta.csv", index=False)
+    pop_df.to_csv(OUT_DIR / "Pop_km_jakarta.csv", index=False)
+    evi_df.to_csv(OUT_DIR / "EVI_km_global_jakarta.csv", index=False)
+
+    # 5. Proyeksi koordinat WGS84 (EPSG:4326) -> UTM Zone 48S (EPSG:32748, satuan meter)
     transformer = Transformer.from_crs("EPSG:4326", "EPSG:32748", always_xy=True)
     utm_x, utm_y = transformer.transform(
         evi_df["Longitude"].to_numpy(),
         evi_df["Latitude"].to_numpy(),
     )
-    coords_utm = np.column_stack([utm_x, utm_y])
 
-    # 4. Interpolasi Spasial IDW (k=8 tetangga terdekat, p=2) pada LST kosong
-    lst_day_interp, lst_day_imputed = idw_interpolate(
-        coords_utm, lst_df["LST_day_summer"].to_numpy(), k=IDW_K_NEIGHBORS, power=IDW_POWER
-    )
-    lst_night_interp, lst_night_imputed = idw_interpolate(
-        coords_utm, lst_df["LST_night_summer"].to_numpy(), k=IDW_K_NEIGHBORS, power=IDW_POWER
-    )
-
-    # Simpan nilai bersih bebas NaN beserta penanda interpolasi di LST_km_jakarta.csv
-    lst_clean = lst_df.copy()
-    lst_clean["LST_day_summer"] = lst_day_interp
-    lst_clean["lst_day_imputed"] = lst_day_imputed
-    lst_clean["LST_night_summer"] = lst_night_interp
-    lst_clean["lst_night_imputed"] = lst_night_imputed
-
-    # Simpan ke-5 tabel individual yang sudah ringan & bersih ke data_preprocessing/
-    area_df.to_csv(OUT_DIR / "Area_km_jakarta.csv", index=False)
-    lc_df.to_csv(OUT_DIR / "LC_km_jakarta.csv", index=False)
-    lst_clean.to_csv(OUT_DIR / "LST_km_jakarta.csv", index=False)
-    pop_df.to_csv(OUT_DIR / "Pop_km_jakarta.csv", index=False)
-    evi_df.to_csv(OUT_DIR / "EVI_km_global_jakarta.csv", index=False)
-
-    # 5. Bentuk dataset gabungan siap analisis (3 prediktor + target + koordinat UTM)
+    # 6. Bentuk dataset gabungan siap pemodelan (3 prediktor + target observasi asli + koordinat UTM)
     merged = lc_df[["system:index", "Cntry_ISO", "Cntry_name", "eFUA_ID", "eFUA_name", "fid"]].copy()
-    merged["OID_"] = evi_df["OID_"].astype(int)
+    merged["OID_"] = evi_df["OID_"]
     merged["Latitude"] = evi_df["Latitude"]
     merged["Longitude"] = evi_df["Longitude"]
     merged["utm_x"] = utm_x
@@ -153,26 +135,31 @@ def main() -> None:
     merged["Landscan_pop"] = pop_df["Landscan_pop"]
     merged["pop_density_km2"] = merged["Landscan_pop"] / (merged["Area"] / 1_000_000.0)
 
-    # Variabel target Y (siang hari) bebas NaN beserta penanda interpolasi
-    merged["LST_day_summer"] = lst_day_interp
-    merged["lst_imputed"] = lst_day_imputed
-    merged["LST_night_summer"] = lst_night_interp
+    # Variabel target Y murni dari observasi satelit (tanpa interpolasi / mean)
+    merged["LST_day_summer"] = lst_df["LST_day_summer"]
+    merged["LST_night_summer"] = lst_df["LST_night_summer"]
 
-    # Validasi akhir bebas NaN pada seluruh kolom
-    assert merged.notna().all().all(), "Masih terdapat NaN pada dataset gabungan!"
+    # Validasi akhir rentang nilai dan ketiadaan sel berprediktor nol semua
+    assert merged.notna().all().all(), "Terdapat nilai NaN pada dataset gabungan!"
     assert ((merged["tree_pct"] >= 0) & (merged["tree_pct"] <= 100)).all(), "tree_pct di luar [0, 100]!"
     assert ((merged["built_pct"] >= 0) & (merged["built_pct"] <= 100)).all(), "built_pct di luar [0, 100]!"
+    assert ((merged["tree_pct"] + merged["built_pct"]) <= 100.0001).all(), "tree_pct + built_pct > 100%!"
     assert (merged["Landscan_pop"] >= 0).all(), "Landscan_pop bernilai negatif!"
+    all_zero_count = int(
+        ((merged["tree_pct"] == 0) & (merged["built_pct"] == 0) & (merged["Landscan_pop"] == 0)).sum()
+    )
+    assert all_zero_count == 0, f"Masih ada {all_zero_count} sel dengan X1=0, X2=0, X3=0!"
 
     master_path = OUT_DIR / "jakarta_lst_ready.csv"
     merged.to_csv(master_path, index=False)
 
-    print(f"Total sel bersih          : {len(merged):,}")
-    print(f"Sel LST siang diinterpolasi: {int(lst_day_imputed.sum()):,} ({100 * lst_day_imputed.mean():.2f}%)")
-    print(f"Sel LST malam diinterpolasi: {int(lst_night_imputed.sum()):,} ({100 * lst_night_imputed.mean():.2f}%)")
-    print("\nRingkasan statistik variabel pemodelan:")
+    print(f"Total sel awal Jakarta (4897)      : {n_initial:,}")
+    print(f"Sel permukaan perairan dihapus     : {n_water_removed:,}")
+    print(f"Total sel permukaan daratan bersih : {len(merged):,}")
+    print(f"Sel dengan X1=0, X2=0, dan X3=0    : {all_zero_count}")
+    print("\nRingkasan statistik variabel pemodelan (observasi asli tanpa imputasi):")
     print(merged[["LST_day_summer", "tree_pct", "built_pct", "Landscan_pop"]].describe().T.round(4).to_string())
-    print(f"\nSeluruh file berhasil disimpan di: {OUT_DIR}")
+    print(f"\nSeluruh file bersih berhasil disimpan di: {OUT_DIR}")
 
 
 if __name__ == "__main__":
