@@ -17,3 +17,7 @@ Data/**
 Thumbs.db
 desktop.ini
 ~$*.docx
+
+# Generated pipeline outputs
+pipeline_outputs/
+
