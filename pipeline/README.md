@@ -1,4 +1,4 @@
-# Pipeline Modular LST Jakarta (`eFUA_ID = 4894`)
+# Pipeline Modular LST Jakarta (`eFUA_ID = 4897`)
 
 Direktori `pipeline/` berisi pecahan modular dari notebook [`pipeline_gwr_dt_knn_lst_jakarta.ipynb`](../pipeline_gwr_dt_knn_lst_jakarta.ipynb), di mana setiap tahapan analisis dipecah menjadi satu file Python (`.py`) yang dapat dijalankan secara terpisah maupun berurutan.
 
@@ -9,12 +9,12 @@ Direktori `pipeline/` berisi pecahan modular dari notebook [`pipeline_gwr_dt_knn
 
 2. **`config.py`**  
    Konfigurasi dan utilitas bersama untuk seluruh tahap:
-   - Mengatur konstanta global (`RANDOM_STATE = 42`, `N_BLOCKS = 5`, `EFUA_ID = 4894`, CRS `EPSG:4326` & `EPSG:32748`, serta direktori output `pipeline_outputs/`).
+   - Mengatur konstanta global (`RANDOM_STATE = 42`, `N_BLOCKS = 5`, `EFUA_ID = 4897`, `EXPECTED_CELLS = 5604`, CRS `EPSG:4326` & `EPSG:32748`, serta direktori output `pipeline_outputs/`).
    - Mengatur *backend* Matplotlib (`Agg`) agar grafik langsung tersimpan ke file tanpa memblokir eksekusi terminal.
    - Menyediakan fungsi bantu: `resolve_data_dir()`, `ensure_output_dirs()`, `setup_plotting()`, `save_gdf_as_csv()`, `load_gdf_from_csv()`, dan `print_table()`.
 
 3. **`step1_data_preparation.py`** *(Step 1 — Persiapan & Pembersihan Data)*  
-   - **Proses**: Membaca `LC_km.csv`, `LST_km.csv`, `Area_km.csv`, dan `EVI_km_global.csv` secara bertahap (*chunked reading*) khusus untuk Jakarta (`eFUA_ID == 4894`), menggabungkan dan memvalidasi integritas 1.433 sel grid, memproyeksikan koordinat ke UTM Zone 48S (`EPSG:32748`), menghitung `tree_pct` ($X_1$) dan `built_pct` ($X_2$), mengimputasi 11 nilai kosong `LST_day_summer` dengan *mean*, serta memeriksa 5 sel dengan $X_1 = 0$ dan $X_2 = 0$.
+   - **Proses**: Membaca `LC_km.csv`, `LST_km.csv`, `Area_km.csv`, dan `EVI_km_global.csv` secara bertahap (*chunked reading*) khusus untuk Jakarta (`eFUA_ID == 4897`), menggabungkan dan memvalidasi integritas 5.604 sel grid, memproyeksikan koordinat ke UTM Zone 48S (`EPSG:32748`), menghitung `tree_pct` ($X_1$) dan `built_pct` ($X_2$), mengimputasi 220 nilai kosong `LST_day_summer` dengan *mean*, serta memeriksa 130 sel dengan $X_1 = 0$ dan $X_2 = 0$.
    - **Input**: Dataset CSV di `Dataset/`, `Data/R/`, atau `Dataset/R/`.
    - **Output**:
      - `pipeline_outputs/data/jakarta_clean.csv`
@@ -33,7 +33,7 @@ Direktori `pipeline/` berisi pecahan modular dari notebook [`pipeline_gwr_dt_knn
      - `pipeline_outputs/figures/step2a_spatial_distribution.png`, `step2b_distributions.png`, `step2c_local_collinearity_50nn.png`
 
 5. **`step3_spatial_blocks.py`** *(Step 3 — Pembentukan Blok Spasial)*  
-   - **Proses**: Mengelompokkan 1.433 sel grid menjadi 5 blok geografis menggunakan `KMeans` pada koordinat UTM `(utm_x, utm_y)` untuk *Spatial Cross-Validation*.
+   - **Proses**: Mengelompokkan 5.604 sel grid menjadi 5 blok geografis menggunakan `KMeans` pada koordinat UTM `(utm_x, utm_y)` untuk *Spatial Cross-Validation*.
    - **Input**: `pipeline_outputs/data/jakarta_clean.csv`
    - **Output**:
      - `pipeline_outputs/data/jakarta_spatial_blocks.csv`
@@ -58,7 +58,7 @@ Direktori `pipeline/` berisi pecahan modular dari notebook [`pipeline_gwr_dt_knn
      - `pipeline_outputs/figures/step5_model_comparison.png`
 
 8. **`step6_gwr_local_vs_global.py`** *(Step 6 — Analisis Koefisien Lokal vs. Global)*  
-   - **Proses**: Mengkalibrasi ulang GWR pada seluruh 1.433 sel untuk memetakan koefisien lokal ($\beta_1$, $\beta_2$) dan $R^2$ lokal, menjalankan uji variasi spasial **Monte Carlo** (`99` iterasi), serta menghitung diagnostik kolinearitas lokal (*Local VIF* dan *Local Condition Number*).
+   - **Proses**: Mengkalibrasi ulang GWR pada seluruh 5.604 sel untuk memetakan koefisien lokal ($\beta_1$, $\beta_2$) dan $R^2$ lokal, menjalankan uji variasi spasial **Monte Carlo** (`99` iterasi), serta menghitung diagnostik kolinearitas lokal (*Local VIF* dan *Local Condition Number*).
    - **Input**: `pipeline_outputs/data/jakarta_clean.csv`
    - **Output**:
      - `pipeline_outputs/data/jakarta_gwr_full_results.csv`

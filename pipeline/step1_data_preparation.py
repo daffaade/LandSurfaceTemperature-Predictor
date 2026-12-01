@@ -1,4 +1,4 @@
-"""Step 1: Persiapan & Pembersihan Data untuk eFUA_ID = 4894 (Jakarta)."""
+"""Step 1: Persiapan & Pembersihan Data untuk eFUA_ID = 4897 (Jakarta)."""
 
 from pathlib import Path
 import sys
@@ -15,7 +15,7 @@ else:
 
 
 def load_jakarta(data_dir: Path, filename: str, columns: list[str]) -> pd.DataFrame:
-    """Read a CSV in chunks and filter rows to Jakarta (eFUA_ID == 4894)."""
+    """Read a CSV in chunks and filter rows to Jakarta (eFUA_ID == 4897)."""
     chunks = pd.read_csv(
         data_dir / filename,
         usecols=columns,
@@ -42,7 +42,7 @@ def main() -> gpd.GeoDataFrame:
     grid = cover.merge(temperature, on=config.INDEX_COLS, how="left", validate="one_to_one")
     grid = grid.merge(area, on=config.INDEX_COLS, how="left", validate="one_to_one")
 
-    assert len(grid) == len(cover) == len(temperature) == len(area) == len(locations) == 1433
+    assert len(grid) == len(cover) == len(temperature) == len(area) == len(locations) == config.EXPECTED_CELLS
     assert np.array_equal(grid[config.KEYS].to_numpy(), locations[config.KEYS].to_numpy(), equal_nan=True)
     grid[["Latitude", "Longitude"]] = locations[["Latitude", "Longitude"]]
 
