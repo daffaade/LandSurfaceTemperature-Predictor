@@ -1,10 +1,10 @@
 """Step 2: Exploratory Data Analysis (EDA) - spatial maps, stats, correlations, and 50-NN collinearity."""
 
+from itertools import combinations
 from pathlib import Path
 import sys
 
 import geopandas as gpd
-import libpysal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -20,18 +20,18 @@ else:
 
 
 def run_spatial_distribution(gdf: gpd.GeoDataFrame) -> None:
-    """Step 2a: Plot spatial distributions of Y, X1, and X2."""
-    fig, axes = plt.subplots(1, 3, figsize=(18, 5.5), constrained_layout=True)
+    fig, axes = plt.subplots(2, 2, figsize=(14, 11), constrained_layout=True)
     specs = [
-        ("LST_day_summer", "Target Y: LST Siang (C)", "inferno"),
+        (config.TARGET_COL, "Target Y: LST Siang (°C)", "inferno"),
         ("tree_pct", "Prediktor X1: Tutupan Pohon (%)", "YlGn"),
         ("built_pct", "Prediktor X2: Area Terbangun (%)", "OrRd"),
+        ("pop_density_km2", "Prediktor X3: Kepadatan Penduduk (jiwa/km²)", "PuRd"),
     ]
-    for ax, (col, title, cmap) in zip(axes, specs):
+    for ax, (col, title, cmap) in zip(axes.flat, specs):
         gdf.plot(
             column=col,
             cmap=cmap,
-            markersize=14,
+            markersize=6,
             legend=True,
             ax=ax,
             legend_kwds={"shrink": 0.75},
@@ -48,19 +48,19 @@ def run_spatial_distribution(gdf: gpd.GeoDataFrame) -> None:
 
 
 def run_stats_and_correlations(gdf: gpd.GeoDataFrame) -> None:
-    """Step 2b: Descriptive stats, distribution histograms, and Pearson/Spearman correlations."""
-    analysis_cols = ["LST_day_summer", "tree_pct", "built_pct"]
+    analysis_cols = [config.TARGET_COL, *config.FEATURE_COLS]
     desc_df = gdf[analysis_cols].describe().T
     config.print_table("Statistik Deskriptif", desc_df, decimals=4)
     desc_df.to_csv(config.TABLES_DIR / "step2b_descriptive_stats.csv")
 
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.2), constrained_layout=True)
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.5), constrained_layout=True)
     labels = [
-        ("LST_day_summer", "LST_day_summer (C)", "tab:red"),
+        (config.TARGET_COL, "LST_day_summer (°C)", "tab:red"),
         ("tree_pct", "tree_pct / X1 (%)", "tab:green"),
         ("built_pct", "built_pct / X2 (%)", "tab:orange"),
+        ("pop_density_km2", "pop_density_km2 / X3 (jiwa/km²)", "tab:purple"),
     ]
-    for ax, (col, xlabel, color) in zip(axes, labels):
+    for ax, (col, xlabel, color) in zip(axes.flat, labels):
         sns.histplot(gdf[col], bins=30, kde=True, color=color, ax=ax)
         ax.set_xlabel(xlabel)
         ax.set_ylabel("Jumlah Sel")
@@ -71,11 +71,7 @@ def run_stats_and_correlations(gdf: gpd.GeoDataFrame) -> None:
     print(f"Saved figure: {hist_path}")
 
     corr_rows = []
-    for var_a, var_b in [
-        ("tree_pct", "LST_day_summer"),
-        ("built_pct", "LST_day_summer"),
-        ("tree_pct", "built_pct"),
-    ]:
+    for var_a, var_b in combinations(analysis_cols, 2):
         pr = pearsonr(gdf[var_a], gdf[var_b])
         sr = spearmanr(gdf[var_a], gdf[var_b])
         corr_rows.append({
@@ -93,58 +89,71 @@ def run_stats_and_correlations(gdf: gpd.GeoDataFrame) -> None:
 
 
 def run_local_collinearity(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Step 2c: Compute 50-NN local Pearson correlation between X1 and X2."""
     coords = gdf[["utm_x", "utm_y"]].to_numpy()
-    X_mat = gdf[["tree_pct", "built_pct"]].to_numpy()
-
-    knn50 = libpysal.weights.KNN.from_array(coords, k=50)
     nn_idx = cKDTree(coords).query(coords, k=51)[1][:, 1:]
 
-    local_r = np.empty(len(gdf))
-    for i, idx in enumerate(nn_idx):
-        sub = X_mat[idx]
-        if sub[:, 0].std() == 0 or sub[:, 1].std() == 0:
-            local_r[i] = np.nan
-        else:
-            local_r[i] = np.corrcoef(sub[:, 0], sub[:, 1])[0, 1]
+    pairs = [
+        ("tree_pct", "built_pct", "local_r_tree_built", "X1 vs X2 (Pohon vs Terbangun)"),
+        ("tree_pct", "pop_density_km2", "local_r_tree_pop", "X1 vs X3 (Pohon vs Kepadatan)"),
+        ("built_pct", "pop_density_km2", "local_r_built_pop", "X2 vs X3 (Terbangun vs Kepadatan)"),
+    ]
 
-    gdf["local_r_50nn"] = local_r
-    high_col = gdf["local_r_50nn"].abs() >= 0.80
+    summary_rows = []
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5.5), constrained_layout=True)
 
-    print(f"\nRata-rata tetangga KNN libpysal: {knn50.mean_neighbors:.1f}")
-    print(
-        f"Sel dengan |r| >= 0.80 (50 tetangga): {int(high_col.sum())} "
-        f"dari {len(gdf)} sel ({100 * high_col.mean():.2f}%)"
-    )
+    for ax, (col_a, col_b, out_col, title) in zip(axes, pairs):
+        vals_a = gdf[col_a].to_numpy()
+        vals_b = gdf[col_b].to_numpy()
+        local_r = np.empty(len(gdf))
+        for i, idx in enumerate(nn_idx):
+            a_sub, b_sub = vals_a[idx], vals_b[idx]
+            if a_sub.std() == 0 or b_sub.std() == 0:
+                local_r[i] = np.nan
+            else:
+                local_r[i] = np.corrcoef(a_sub, b_sub)[0, 1]
 
-    local_summary = gdf["local_r_50nn"].describe().to_frame().T
+        gdf[out_col] = local_r
+        high_col = gdf[out_col].abs() >= 0.80
+        desc = gdf[out_col].describe()
+        summary_rows.append({
+            "Pasangan": title,
+            "Mean": desc["mean"],
+            "Std": desc["std"],
+            "Min": desc["min"],
+            "Median": desc["50%"],
+            "Max": desc["max"],
+            "Sel |r| >= 0.80": int(high_col.sum()),
+            "Persen (%)": 100.0 * high_col.mean(),
+        })
+
+        gdf.plot(
+            column=out_col,
+            cmap="coolwarm",
+            vmin=-1,
+            vmax=1,
+            markersize=6,
+            legend=True,
+            ax=ax,
+            legend_kwds={"shrink": 0.75},
+        )
+        if high_col.any():
+            gdf.loc[high_col].plot(
+                ax=ax,
+                facecolor="none",
+                edgecolor="black",
+                markersize=14,
+                linewidth=0.6,
+                label=f"|r| >= 0.80 ({int(high_col.sum())} sel)",
+            )
+            ax.legend(loc="lower right", fontsize=8)
+        ax.set_title(f"Korelasi Lokal 50-NN: {title}", fontsize=10, fontweight="bold")
+        ax.set_xlabel("UTM Easting (m)")
+        ax.set_ylabel("UTM Northing (m)")
+        ax.set_aspect("equal")
+
+    local_summary = pd.DataFrame(summary_rows)
     config.print_table("Ringkasan Korelasi Lokal (50 NN)", local_summary, decimals=4)
-    local_summary.to_csv(config.TABLES_DIR / "step2c_local_collinearity_summary.csv")
-
-    fig, ax = plt.subplots(figsize=(7.5, 6), constrained_layout=True)
-    gdf.plot(
-        column="local_r_50nn",
-        cmap="coolwarm",
-        vmin=-1,
-        vmax=1,
-        markersize=14,
-        legend=True,
-        ax=ax,
-        legend_kwds={"label": "Korelasi Lokal r (X1 vs X2, 50 NN)", "shrink": 0.75},
-    )
-    gdf.loc[high_col].plot(
-        ax=ax,
-        facecolor="none",
-        edgecolor="black",
-        markersize=26,
-        linewidth=0.9,
-        label=f"|r| >= 0.80 ({int(high_col.sum())} sel)",
-    )
-    ax.set_title("Peta Kolinearitas Lokal X1 vs X2 (50 Tetangga Terdekat)", fontweight="bold")
-    ax.set_xlabel("UTM Easting (m)")
-    ax.set_ylabel("UTM Northing (m)")
-    ax.set_aspect("equal")
-    ax.legend(loc="lower right")
+    local_summary.to_csv(config.TABLES_DIR / "step2c_local_collinearity_summary.csv", index=False)
 
     out_path = config.FIGURES_DIR / "step2c_local_collinearity_50nn.png"
     plt.savefig(out_path, bbox_inches="tight")
@@ -154,13 +163,10 @@ def run_local_collinearity(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 
 
 def main() -> gpd.GeoDataFrame:
-    """Run all EDA sub-steps on the cleaned Jakarta dataset."""
     config.ensure_output_dirs()
     config.setup_plotting()
 
-    clean_path = config.DATA_OUT_DIR / "jakarta_clean.csv"
-    gdf = config.load_gdf_from_csv(clean_path)
-
+    gdf = config.load_ready_gdf()
     run_spatial_distribution(gdf)
     run_stats_and_correlations(gdf)
     gdf = run_local_collinearity(gdf)

@@ -1,0 +1,5 @@
+Parameter,Mean Coef,Std Coef,Monte Carlo p-value,Variasi Spasial Signifikan (alpha=0.05)
+Intercept,39.18871112266631,25.13445889094766,0.0,True
+"tree_pct (X1, z)",-0.3497007680688944,2.777904286489725,0.0,True
+"built_pct (X2, z)",1.0772595455509812,18.286272764770402,0.0,True
+"pop_density_km2 (X3, z)",5.542144171316359,50.02199117989556,0.0,True

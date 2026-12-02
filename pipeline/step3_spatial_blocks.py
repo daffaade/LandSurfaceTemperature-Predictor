@@ -15,13 +15,10 @@ else:
 
 
 def main() -> gpd.GeoDataFrame:
-    """Assign 5 spatial CV blocks via KMeans on UTM coordinates."""
     config.ensure_output_dirs()
     config.setup_plotting()
 
-    clean_path = config.DATA_OUT_DIR / "jakarta_clean.csv"
-    gdf = config.load_gdf_from_csv(clean_path)
-
+    gdf = config.load_ready_gdf()
     coords = gdf[["utm_x", "utm_y"]].to_numpy()
     kmeans = KMeans(n_clusters=config.N_BLOCKS, random_state=config.RANDOM_STATE, n_init=20)
     gdf["spatial_block"] = kmeans.fit_predict(coords)
@@ -30,9 +27,10 @@ def main() -> gpd.GeoDataFrame:
         gdf.groupby("spatial_block")
         .agg(
             n_cells=("fid", "count"),
-            lst_mean=("LST_day_summer", "mean"),
+            lst_mean=(config.TARGET_COL, "mean"),
             tree_mean=("tree_pct", "mean"),
             built_mean=("built_pct", "mean"),
+            pop_density_mean=("pop_density_km2", "mean"),
         )
         .round(3)
     )
@@ -44,7 +42,7 @@ def main() -> gpd.GeoDataFrame:
         column="spatial_block",
         categorical=True,
         cmap="Set2",
-        markersize=16,
+        markersize=8,
         legend=True,
         ax=ax,
         legend_kwds={"title": "Blok Spasial"},

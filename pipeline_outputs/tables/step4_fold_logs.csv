@@ -1,0 +1,6 @@
+Fold,Blok Uji,N Latih,N Uji,GWR BW,DT Params,KNN Params
+1,4,4265,1119,49.0,"{'max_depth': 6, 'min_samples_leaf': 10}","{'knn__n_neighbors': 20, 'knn__weights': 'uniform'}"
+2,1,4278,1106,49.0,"{'max_depth': 5, 'min_samples_leaf': 20}","{'knn__n_neighbors': 75, 'knn__weights': 'distance'}"
+3,2,4285,1099,49.0,"{'max_depth': 10, 'min_samples_leaf': 50}","{'knn__n_neighbors': 20, 'knn__weights': 'uniform'}"
+4,0,4291,1093,49.0,"{'max_depth': 10, 'min_samples_leaf': 50}","{'knn__n_neighbors': 20, 'knn__weights': 'uniform'}"
+5,3,4417,967,49.0,"{'max_depth': 10, 'min_samples_leaf': 50}","{'knn__n_neighbors': 100, 'knn__weights': 'distance'}"

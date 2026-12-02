@@ -16,7 +16,6 @@ else:
 
 
 def main() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Compute per-block and pooled MAE/RMSE metrics and save comparison plots."""
     config.ensure_output_dirs()
     config.setup_plotting()
 
@@ -28,6 +27,9 @@ def main() -> tuple[pd.DataFrame, pd.DataFrame]:
         "Decision Tree": "y_pred_dt",
         "KNN": "y_pred_knn",
     }
+    assert preds[["y_true", *model_cols.values()]].notna().all().all(), (
+        "Found NaN in oof_predictions.csv"
+    )
 
     block_metrics = []
     for block_id, df_b in preds.groupby("spatial_block"):
